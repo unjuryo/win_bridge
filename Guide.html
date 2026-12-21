@@ -1,0 +1,102 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>wingames 1.3.0 · 双机使用指南</title>
+<style>
+:root {color-scheme:light dark;font:17px/1.75 -apple-system,sans-serif} body{max-width:800px;margin:4em auto;padding:0 24px}h1,h2{line-height:1.3;letter-spacing:-.02em} h2{padding-top:1em;border-top:1px solid #8885;margin-top:2em}a{color:#258ce6}pre,aside{background:#8881;border-radius:12px;padding:16px;overflow:auto}code,pre{font:14px/1.6 ui-monospace,monospace}li{margin:.6em 0}aside{border-left:4px solid #258ce6} nav a{margin-right:1em}
+</style>
+<h1>wingames 1.3.0 · 双机使用指南</h1>
+<nav><a href="#install">安装</a><a href="#net">直连</a><a href="#host">主机</a><a href="#keys">SSH</a><a href="#stream">画面</a><a href="#rate">最高档</a><a href="#renderer">渲染器与诊断</a><a href="#hud">性能监控</a><a href="#power">电源</a><a href="#test">验收</a></nav>
+<p>适用于 Apple Silicon、macOS 14+、Windows 11。首次部署需在 Windows 本机登录。建议保留显示器，直到完成冷启动和唤醒测试。以下 Mac 命令在项目根目录执行。Windows 命令在本机 windows 目录或 Windows 部署包解压目录中，用管理员 Windows PowerShell 5.1 执行。只把公钥复制到另一端。</p>
+<aside>启动 wingames 不会改网卡、防火墙、代理或登录策略。先阅读脚本再手动应用。不要在远程 SSH 会话中做网络初始化。请保持系统防火墙开启，关闭 Sunshine UPnP，不做路由器端口映射。</aside>
+<h2 id="install">从源码安装</h2>
+<p>从 <a href="https://github.com/unjuryo/win_bridge">win_bridge 仓库</a>获取源码，在 Mac 上安装 Xcode Command Line Tools 并确认 Swift 6.1 可用。打开终端，进入项目根目录。</p>
+<pre>scripts/test.sh
+scripts/install.sh
+open "$HOME/Applications/wingames.app"</pre>
+<p>安装脚本会构建本地签名的应用并备份旧版。若系统未安装 Moonlight，脚本会下载官方 6.2.0 并校验。源码仓库不附预编译包。可复制 <code>windows/</code> 到 Windows，或在 Mac 执行 <code>scripts/package.sh</code> 后传输本地生成的 <code>dist/Windows-Setup.zip</code> 并解压。首次配对请在 Windows 主机本地核对 PIN。</p>
+<h2 id="net">01　选一条网络路径</h2>
+<p>推荐独立网线。直连脚本要求 Mac 的 Ethernet 接口为 en0。先用 <code>networksetup -listallhardwareports</code> 核对设备，再确认两端有线地址和实际路由。脚本只适合空闲有线口，遇到已有静态配置、网段冲突或 VPN 路由先停止。</p>
+<pre># Mac
+scripts/direct.sh check
+scripts/direct.sh apply
+route -n get 192.168.250.2
+route -n get default</pre>
+<pre># Windows，先从列表确定网卡名称和 MAC，示例中的 Ethernet 换成实际名称
+.\Direct.ps1
+.\Direct.ps1 Apply -Adapter 'Ethernet'
+Get-NetRoute -DestinationPrefix '0.0.0.0/0'
+Get-DnsClientServerAddress -InterfaceAlias 'Ethernet'</pre>
+<p>Mac 为 192.168.250.1/24，Windows 为 192.168.250.2/24。两端有线口不加网关或 DNS，默认路由仍应指向 Wi-Fi。两端都使用持久化静态地址。回滚读取各自的记录，恢复先前的 DHCP。</p>
+<pre>scripts/direct.sh rollback
+# Windows
+.\Direct.ps1 Rollback -Adapter 'Ethernet'</pre>
+<p>普通局域网可跳过上述操作。Windows 用有线口接路由器，Mac 可走同一子网 Wi-Fi。为双方保留固定 DHCP 租约，取消应用中的直连开关，后续替换双方地址。AP 隔离、广播过滤、跨 VLAN 都可能阻断 WOL。给 Setup.ps1 传入 <code>-MacIP</code> 和 <code>-HostIP</code>，分别使用 Mac 和 Windows 在这个子网的实际 IPv4 地址。切换网络需同步调整防火墙地址和接口、SSH 主机记录及 Moonlight 配对。</p>
+<h2 id="host">02　启动 Windows 服务</h2>
+<ol><li>从 <a href="https://github.com/LizardByte/Sunshine/releases">Sunshine 官方发行页</a>安装 Windows 版并使用安装器服务，先在可信隔离网络操作。安装器可能新增允许任意来源的 Sunshine 防火墙规则，后面的 Setup 会收窄同名规则。打开本机 https://localhost:47990 设置独立强密码，管理页面来源选 pc，关闭 UPnP。确认服务随系统启动。</li>
+<li>核对 Applications 列表中的 Desktop 和 Steam Big Picture。保留默认名称或同步改应用设置。Windows 正常登录，安装 Steam 并先启动一次。不要设置免密码自动登录。</li>
+<li>BIOS/UEFI 打开 Wake on LAN 或 Power On By PCI-E。按主板说明检查 ErP、Deep Sleep 是否切断网卡待机供电。驱动高级属性启用 Wake on Magic Packet，电源管理允许唤醒并限定魔术包。可用下列命令核对，勿盲目改所有设备。</li></ol>
+<pre>powercfg /a
+powercfg /devicequery wake_armed
+Get-NetAdapterPowerManagement
+powercfg /lastwake
+powercfg /requests</pre>
+<p>先试睡眠。S4/S5、现代待机、快速启动以及直连链路降速后的 WOL 能力取决于主板、驱动和网卡，不能保证关机唤醒。休眠要求 powercfg /a 显示可用。若睡眠后物理链路彻底消失，检查待机供电或改用带交换机的局域网。</p>
+<h2 id="keys">03　SSH 密钥和共享目录</h2>
+<aside>已配置直连串流和独立 SSH 地址时，跳过本节新建账户步骤。独立 SSH 模式在现有 Windows PowerShell 会话中通过标准输入运行应用随附的电源检查，保留原有认证和执行策略。在 wingames 填写管理地址和密钥文件名。将核验过的管理地址主机公钥记录保存在 <code>~/Library/Application Support/WinBridge/known_hosts</code>。应用兼容同目录的旧版 profile.json，界面保存的设置优先。管理网络的 IP 变化可能影响 SSH，可为双方的管理网卡保留 DHCP 租约。WinBridge 共享需要单独启用。使用已有账户时，可由管理员先创建 C:\ProgramData\WinBridge 目录再使用 HOLD 和 protect.txt。</aside>
+<pre># Mac，设置独立密钥口令，按提示加入钥匙串
+scripts/key.sh</pre>
+<p>将 <code>~/.ssh/winbridge.pub</code> 复制到 Windows 的脚本目录。保留私钥在 Mac。下面脚本为新部署设计，要求本机默认 OpenSSH 环境和空闲的 winbridge 用户名。先预览，再决定是否执行 Apply。若本机执行策略为 Restricted，经审阅可只为本次本地 PowerShell 进程使用 <code>powershell.exe -NoProfile -ExecutionPolicy RemoteSigned</code>。不得覆盖组织策略。下载的脚本需验证来源并满足本机签名策略。</p>
+<pre>.\Setup.ps1 -PublicKeyFile .\winbridge.pub
+.\Setup.ps1 -PublicKeyFile .\winbridge.pub -Apply -Share</pre>
+<p>设置新本地标准账户 winbridge 的强密码，密码供 SMB 使用。可省略 -Share。脚本安装 Windows OpenSSH Server，追加 Match User 强制命令，仅允许该用户公钥认证，禁止转发及交互终端。它会重启 sshd，禁用现有 Sunshine 同名规则和 OpenSSH-Server-In-TCP 规则，可能影响其他客户端。仅添加绑定指定接口、两端 IP 的入站规则。SSH 22，Sunshine TCP 47984/47989/48010、UDP 47998/47999/48000/48002/48010，可选 SMB 445。管理端口 47990 不开放。</p>
+<p>如原来已有 SSH 自定义 Match、公司策略、SMB 共享或防火墙放行规则，请先人工审查。其他 Allow 规则可能仍提供更宽访问，安装后务必用 wf.msc 核查所有活动入站规则和路由器映射，特别是 SMB、SSH 与 Sunshine，更新后复查。脚本不会删除第三方规则。配置前的 sshd_config 和停用规则名称保存在 C:\ProgramData\WinBridge。部署中断时先检查备份、账户和规则，脚本拒绝覆盖已有目录。网络 rollback 不撤销服务配置。</p>
+<pre># Mac，粘贴 Setup 输出的 Windows 主机公钥并逐字核对指纹
+scripts/trust.sh 192.168.250.2
+# 首次测试，只应输出 READY 或 BUSY
+/usr/bin/ssh -F /dev/null -i ~/.ssh/winbridge -o UseKeychain=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes winbridge@192.168.250.2 status</pre>
+<p>如主机公钥记录已存在，请先核对 Windows 本机 <code>ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub</code>，不要忽略变更警报。应用不保存口令，SSH 使用系统 OpenSSH 和钥匙串。Finder 打开 smb://192.168.250.2/WinBridge，使用 主机名\winbridge 登录，可交由钥匙串保存。共享映射到 C:\WinBridgeShare，专用目录请勿放敏感文件。</p>
+<h2 id="stream">04　配对、全屏和无头运行</h2>
+<ol><li>允许应用的 macOS 本地网络访问。点“打开 Moonlight 配对”，手动添加 192.168.250.2，在 Windows 本机 Sunshine 的 PIN 页面输入配对码。避免为同一主机保留 Wi-Fi 地址的重复入口。先在 Moonlight 手动串流 Desktop，成功后按 Control + Option + Shift + Q 断开并退出独立客户端。</li>
+<li>填写 Windows 有线网卡 MAC 和 SSH 用户，保存并检查 SSH。使用独立管理地址时沿用已有账户。首次建议 1080p60、20 Mbps、自动编码、HDR 关，然后升级到 4K120。画质优先使用 4K、120 Mbps、垂直同步及帧节奏控制。延迟优先使用 1440p、60 Mbps，关闭两项同步。帧率单独调节。</li>
+<li>Sunshine 优先用 NVENC，Moonlight 强制硬件解码。自动选择不保证 AV1，可手选 AV1 或 HEVC 并用 Control + Option + Shift + S 查看统计。核对显示器、线材、macOS 刷新率、Windows 捕获显示器和 GPU 解码器。4K120 仅为请求值。HDR 要求两端显示链路、系统 HDR 以及 10-bit 编解码均支持。遇到黑屏先检查下文的渲染器和显示输出，再逐项排查 HDR 与编码兼容性。</li>
+<li>全屏启动使用 Moonlight 的 borderless 模式，允许 macOS 使用原生全屏空间。如显示黑屏，按 Control + Option + Shift + X 切到窗口，再按一次恢复全屏。也可以取消全屏启动。Moonlight 转发键鼠和可选的手柄输入，在 Mac 播放串流音频。Windows 需要可用音频端点，并按 Sunshine 的 Input 提示安装受支持的虚拟手柄驱动。桌面使用绝对坐标，Steam 使用相对鼠标。全屏时系统快捷键保留给 Mac。Control + ↑ 打开调度中心，Control + ← 或 → 切换空间。Control + Option + Shift + M 切换桌面与游戏鼠标模式，Z 切换捕获，K 切换系统按键捕获。返回 Mac 可先按 Control + Option + Shift + X。</li>
+<li>无头首选支持目标时序的 HDMI/DP EDID 模拟器，验证标称模式确实列出 3840×2160 120Hz 和需要的 HDR。也可安装来源可信、签名有效的虚拟显示驱动。先保留实体屏，扩展桌面，设虚拟屏为主屏，按 Sunshine 日志列出的设备 ID 设置 output_name，按需配置显示模式，确认 NVENC 捕获后再拔屏。显示器切换、锁屏、重启后登录、睡眠恢复分别测试，出现黑屏接回实体屏恢复自动选屏。不能通过关闭登录验证解决黑屏。</li></ol>
+<h3 id="rate">选择串流帧率与屏幕刷新率</h3>
+<p>在主窗口的 Moonlight 设置中选择分辨率和帧率。屏幕刷新率、游戏提交帧率和 Moonlight 渲染帧率可能不同。</p>
+<ul><li><strong>无上限（480 FPS）</strong> 向 Moonlight 请求 480 FPS。Windows 当前桌面和 Mac 主屏分别取各自的最高刷新率，具体取决于当前分辨率和缩放。</li>
+<li><strong>自动匹配刷新率</strong> 按目标分辨率、Windows 当前桌面和 Mac 主屏选择最高共同档，向 Moonlight 请求对应的帧率。</li>
+<li><strong>固定帧率</strong> 直接请求所选帧率，如 240 或 400 FPS。两端保持原刷新率。</li></ul>
+<p>前两项需要 Windows 登录账户已部署完整的 FrameHUD，包括 <code>control.py</code> 和 <code>modes.py</code>。在 wingames 保存同一账户的独立 SSH 地址和密钥。专用电源账户不支持远程性能监控和自动切换刷新率。</p>
+<p>连接前点「检测最高档」可预览两端档位，检测本身不切换显示模式。显示器、KVM 或缩放改变后请重新检测。连接时按需临时调整刷新率，保留桌面分辨率和缩放。Windows 仅在唯一活动屏为 MTT 虚拟屏时允许自动切换。串流结束后恢复原刷新率。Windows 端连续 50 秒未收到续期时，会核对屏幕和模式，再尝试恢复。若提示未能恢复，请核对两端显示设置。</p>
+<p>要使用 4K、HEVC、500 Mbps，请先选「画质优先」，再选 HEVC 并把码率调至 500 Mbps。当请求帧率高于 Mac 屏幕刷新率且差值大于 5 时，Moonlight 6.2.0 会关闭垂直同步和帧步调。480 FPS 仅为请求值，无法保证实际游戏帧率、串流帧率或吞吐量。用 Moonlight 的 Control + Option + Shift + S 核对客户端表现。</p>
+<h3 id="renderer">选择渲染器与查看诊断</h3>
+<p>「渲染器」默认选「原生 Metal」。需要对照时可选「沿用 Moonlight」「Vulkan」或「AV 显示层」。渲染器负责客户端显示，HEVC、AV1 等编码选项独立设置。wingames 仅在启动时临时应用渲染器偏好，确认实际选择、启动失败或退出后恢复原值。若在此期间另行修改该偏好，应用会保留较新的选择。</p>
+<p>在「诊断」查看会话协商值、实际渲染器、接收与渲染帧率、平均解码和排队时间。部分统计只在客户端退出时写入，缺少数据会显示 N/A。遇到设备丢失时，wingames 会断开受管的本地客户端，保留主机运行，不执行关机策略或循环重试。若反复出现 <code>VK_ERROR_DEVICE_LOST</code>，先核对 Mac 系统 GPU 事件，再用同一场景和串流参数比较渲染器。不同设备的稳定性需要实测。分享日志前请删除用户信息、配对资料及网络地址。</p>
+<h3 id="hud">在 Mac 上设置性能监控</h3>
+<ol><li>在 wingames 主窗口或菜单栏点「性能监控…」，也可在 wingames 前台按 ⌘F。打开「全局浮层」，在「监控指标」中从 15 项里选择至少一项。</li>
+<li>在「布局与采样」切换分组、纵向或紧凑布局，调整位置、字号、颜色、统计窗口和刷新间隔。点「应用到 Windows」后无需重连。关闭面板不会暂停浮层。要暂停，关闭「全局浮层」并应用。</li></ol>
+<p>前台应用自动切换。只有读到该应用的 Present 事件才能计算 AVG、1% Low 和平均帧时间。1% Low 满 100 个间隔后显示。提交速率可能包含帧生成，可能高于 Mac 实际显示帧率。回到桌面仍可读到全局 CPU、GPU 和内存数据。CPU 频率为估算值，浮层未提供 CPU 温度指标。</p>
+<h3>有声音或光标但桌面全黑</h3>
+<p>若 Windows 仅有历史显示器而没有活动显示路径，视频仍可能显示有帧率。先检查 Windows 管理员终端下的 <code>Get-PnpDevice -Class Monitor -PresentOnly</code> 和 <code>nvidia-smi --query-gpu=display_active --format=csv</code>，并看 Sunshine 日志是否持续出现 Failed to collect path source data。双输入显示器在切到 Mac 后可能断开另一输入的 EDID。先恢复实体显示信号，或选用虚拟显示器。存在虚拟显示时，物理显卡的 Display Active 仍可能为 Disabled。</p>
+<p>项目提供独立的 Windows 11 x64 虚拟屏脚本。安装会改变 Windows 设备和桌面布局，仅在确实需要且已同意安装驱动时执行。先从 <a href="https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3">Virtual Display Driver 26.12.3</a> 下载 VirtualDisplayDriver-x64.Driver.Only.zip，保存到用户目录，命名为 WinBridge-VDD-26.12.3.zip。脚本要求校验值与签名都匹配，并拒绝覆盖已有配置。安装后用 Windows 显示设置核实分辨率和帧率。</p>
+<pre>.\Display.ps1 Check
+.\Display.ps1 Install
+# 如需撤销此脚本创建的虚拟屏
+.\Display.ps1 Remove</pre>
+<p>移除命令只操作有安装记录且硬件 ID 匹配的设备，不会强制移除其他显示设备。请保留 C:\VirtualDisplayDriver 中的记录，卸载后设置文件仍保留。若 Windows 驱动签名检查或策略拒绝安装，请改用实体显示器或 EDID 模拟器。</p>
+<h2 id="power">05　退出与后台任务</h2>
+<p>最小化保持进程。关闭控制窗口或 Moonlight 窗口、菜单断开、客户端异常退出都不会发电源命令。启动和点击 Dock 只显示控制台。手动点“连接桌面”开始连接。已有受管串流时点“返回串流”切换到 Moonlight。独立 Moonlight 的同 IP CLI 会话尽量复用，不接管其退出。切换 Desktop 和 Steam 前先断开，如 Moonlight 提示结束原应用，先保存工作。</p>
+<p>主动退出时，若收到 Moonlight 视频协商日志、进程仍在运行且 Sunshine 再次响应，应用会按已保存的电源策略处理。默认策略为睡眠。⌘Q 在本应用内走专用菜单，在受管 Moonlight 位于前台时尝试临时注册快捷键。若其他软件占用或全屏拦截，请使用菜单栏“退出 wingames”。系统强退、注销及外部客户端退出均不触发睡眠。未填写 SSH 用户仅断开。重启和关机可在主窗口或菜单中手动选择，均需确认。确认后先断开受管串流，再检查负载。BUSY 表示保护生效，ACCEPTED 仅表示 Windows 接受了请求。</p>
+<p>Windows 助手检测 CPU ≥25%、GPU ≥20%（排除桌面合成和动态壁纸的 3D 活动，确认关机或重启时还排除已验证 Valve 签名及路径的 Steam 界面 3D 活动）、独立 CUDA 进程、已加载的 Ollama 模型或 protect.txt 中的名称（无 .exe）。查询失败会拒绝。短时间采样会漏掉低负载、等待 I/O、定时任务，也可能误判。长任务开始前请由管理员加锁，结束后再移除。可选“仅断开”。该保护只管本应用的请求，不影响 Windows 自己的空闲睡眠策略。</p>
+<pre>New-Item -ItemType File C:\ProgramData\WinBridge\HOLD
+# 确认任务全部结束后
+Remove-Item C:\ProgramData\WinBridge\HOLD</pre>
+<p>ACCEPTED 仅代表请求已受理。睡眠会使 SSH 中断，最长约 16 秒等待。提示未确认时先查电源状态，不自动重发。Windows 本地策略必须允许该标准用户关闭系统。权限不足请检查事件日志和本地策略，不要将账户直接提升为管理员。</p>
+<h2 id="test">06　端到端验收和故障排查</h2>
+<ol><li>在 Mac 运行 <code>scripts/test.sh</code>。直连状态检查 <code>scripts/direct.sh check</code>，直连目标应走 en0，默认路由应保持原有上网接口。检查 <code>curl --noproxy '*' http://192.168.250.2:47989/serverinfo</code> 返回 SUNSHINE_SERVER_FREE 或 BUSY。若 SSH 通而服务不通，检查 Sunshine 服务、端口、地址和防火墙。</li>
+<li>手动睡眠后打开 wingames.app，确认未唤醒主机。点击“连接桌面”，观察检测、WOL、等待和视频建立。失败先用菜单“仅唤醒”，核对 MAC 和 powercfg /lastwake。主机开机但无画面则检查配对、名称、显示器和 /tmp/Moonlight-*.log。客户端日志格式变化可能导致 50 秒超时。</li>
+<li>活动监视器按 Moonlight 筛选，重复点 Dock 应仅一条受管进程。测试最小化、恢复、关窗、重连和文件往返。串流中用 <code>nettop -m udp -p Moonlight</code> 核对远端 IP 和 en0。若 VPN/TUN 改路由，停止串流，按自身策略处理。应用不修改代理，不能控制外部客户端运行中切换网络。</li>
+<li>建立 HOLD，点检查 SSH 应出现 BUSY，主动退出必须保持 Windows 运行。移除 HOLD 后分别测试菜单退出、⌘Q、拔线、强退 Moonlight 和强退 wingames.app。仅主动退出应发睡眠请求。再打开控制台并点击“连接桌面”，验证桌面和未保存文档仍在。休眠、重启和关机只在保存工作后逐项验收。</li>
+<li>在两端同时验证互联网仍可用。记录 10 分钟串流的编码、解码耗时、丢帧和音频稳定性。卡顿时依次降码率、帧率、分辨率，分别测试 HEVC 与 AV1。未完成以上实机验证前请勿把睡眠保护当作任务保障。</li></ol>
+<h2>实现依据</h2>
+<p>核查 <a href="https://github.com/moonlight-stream/moonlight-qt/releases/tag/v6.2.0">Moonlight 6.2.0</a> 的 <a href="https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/cli/commandlineparser.cpp">CLI</a>、<a href="https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/main.cpp">信号与日志</a>、<a href="https://github.com/moonlight-stream/moonlight-qt/blob/v6.2.0/app/streaming/session.cpp">视频协商</a>和<a href="https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide">官方指南</a>。Sunshine 源码核查 <a href="https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/src/nvhttp.cpp">v2026.914.233613 的 serverinfo</a>、<a href="https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/src_assets/windows/assets/apps.json">默认应用</a>和<a href="https://github.com/LizardByte/Sunshine/blob/v2026.914.233613/docs/configuration.md">配置文档</a>。另见微软 <a href="https://learn.microsoft.com/en-us/windows-server/administration/openssh/openssh_keymanagement">OpenSSH</a> 与 <a href="https://learn.microsoft.com/en-us/windows/win32/api/powrprof/nf-powrprof-setsuspendstate">SetSuspendState</a>。</p>
+<p>外部进程保留独立 Dock 图标和窗口，无法可靠识别所有 GUI 会话或获得首帧事件。查看 Moonlight 统计并实际操作，确认画面持续更新且输入正常。</p></html>
