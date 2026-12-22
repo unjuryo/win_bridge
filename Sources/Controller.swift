@@ -171,20 +171,44 @@ import UserNotifications
         guard !changed || phase == .streaming else { note = "请先保存配置再操作主机"; show(); return }
         guard confirm(p) else { return }
         phase = .stopping
-        note = "正在检查主机负载…"
+        note = p == .shutdown ? "正在准备 Windows 正常关机…" : "正在检查主机负载…"
         show()
-        Task {
-            do {
-                try await sendPower(p, saved)
-                host = "已接受" + p.rawValue + "请求"
-                note = "Windows 已接受" + p.rawValue + "请求，尚未确认完成。"
-            } catch {
-                host = "未确认" + p.rawValue
+        Task { await performPower(p, saved, exitAfter:false) }
+    }
+    private func performPower(_ power:Power, _ profile:Settings, exitAfter:Bool) async {
+        do {
+            if exitAfter {
+                let link = try await Link.resolve(profile)
+                guard await link.sunshine(profile), client?.isRunning == true, phase == .streaming else {
+                    throw Failure("连接已失效，未发送电源命令")
+                }
+                phase = .stopping
+            }
+            try await sendPower(power, profile)
+            host = "已接受" + power.rawValue + "请求"
+            note = "Windows 已接受" + power.rawValue + "请求，尚未确认完成。"
+        } catch {
+            if exitAfter {
+                stopClient()
+                if power != .shutdown {
+                    quitting = false
+                    fail("未确认\(power.rawValue)，不会重试。\(error.localizedDescription)")
+                    return
+                }
+            }
+            if power == .shutdown {
+                // An SSH disconnect is not proof that Windows powered off.
+                // Do not reopen the window or resend the command on quit.
+                host = "主机状态待核实"
+                note = "没有收到关机确认，请核对 Windows 状态。未重复发送请求。"
+                NSLog("wingames: no confirmed shutdown acknowledgement; no retry")
+            } else {
+                host = "未确认" + power.rawValue
                 note = error.localizedDescription + "（未自动重试）"
             }
-            phase = .idle
-            show()
         }
+        if exitAfter { NSApp.terminate(nil); return }
+        phase = .idle
     }
     private func sendPower(_ power:Power, _ profile:Settings) async throws {
         let stream = client
@@ -244,9 +268,11 @@ import UserNotifications
     func confirm(_ p:Power) -> Bool {
         let a = NSAlert()
         a.messageText = "确定让 Windows 主机\(p.rawValue)？"
-        a.informativeText = "请先保存工作。确认后会先断开受管串流，再检查后台负载。若触发保护，主机将保持运行。"
+        a.informativeText = p == .shutdown
+            ? "请先保存游戏和文件。确认后会断开串流并请求 Windows 正常关机，不检查负载、不强制关闭应用。未保存的工作可能阻止关机。"
+            : "请先保存工作。确认后会先断开受管串流，再检查后台负载。若触发保护，主机将保持运行。"
         a.addButton(withTitle:"取消")
-        a.addButton(withTitle:p.rawValue)
+        a.addButton(withTitle:p == .shutdown ? "安全关机" : p.rawValue)
         NSApp.activate(ignoringOtherApps:true)
         return a.runModal() == .alertSecondButtonReturn
     }
@@ -275,7 +301,7 @@ import UserNotifications
                 else {
                     let reply = try await Link.ssh(s,"status")
                     guard phase != .stopping else { return }
-                    note = reply
+                    note = reply.hasPrefix("BUSY") ? "睡眠、休眠和重启受负载保护。安全关机不检查负载。\n" + reply : reply
                     host = "SSH 在线"
                 }
             } catch { note = error.localizedDescription }
@@ -539,20 +565,7 @@ import UserNotifications
         guard policy != .disconnect, let s = saved, !s.user.isEmpty else { stopClient(); NSApp.terminate(nil); return }
         if policy == .shutdown && !confirm(policy) { return }
         quitting = true
-        Task {
-            do {
-                let link = try await Link.resolve(s)
-                guard await link.sunshine(s), client?.isRunning == true, phase == .streaming else {
-                    throw Failure("连接已失效，未发送电源命令")
-                }
-                phase = .stopping
-                try await sendPower(policy, s)
-                NSApp.terminate(nil)
-            } catch {
-                stopClient(); quitting = false
-                fail("未确认\(policy.rawValue)，不会重试。\(error.localizedDescription)")
-            }
-        }
+        Task { await performPower(policy, s, exitAfter:true) }
     }
 }
 

@@ -35,8 +35,8 @@ function Get-Blocker {
                 foreach ($e in $active) {
                     if ($e.Name -notmatch '^pid_(\d+)_' -or $e.Name -notlike '*engtype_3D') { return "GPU $value%" }
                     $owner = Get-Process -Id ([int]$Matches[1])
-                    # Big Picture keeps rendering while idle. This exception is for confirmed shutdown and restart only.
-                    if ($action -in @('shutdown','restart') -and $owner.ProcessName -eq 'steamwebhelper') {
+                    # Big Picture keeps rendering while idle. This exception is for confirmed restart only.
+                    if ($action -eq 'restart' -and $owner.ProcessName -eq 'steamwebhelper') {
                         $steamRoot = (Get-ItemProperty 'HKCU:\Software\Valve\Steam' -ErrorAction Stop).SteamPath
                         $expected = [IO.Path]::GetFullPath((Join-Path $steamRoot 'bin\cef\cef.win64\steamwebhelper.exe'))
                         if ($owner.Path -eq $expected) {
@@ -52,15 +52,21 @@ function Get-Blocker {
     }
     if (Test-Path "$root\HOLD") { return 'HOLD' }
 }
-if ($action -ne 'status') { Start-Sleep -Seconds 2 }
-$reason = Get-Blocker
-if ($reason) { Write-Output "BUSY $reason"; exit 0 }
-if ($action -eq 'status') { Write-Output "READY $env:COMPUTERNAME"; exit 0 }
+# Shutdown is explicitly confirmed in wingames. Let Windows close applications
+# normally. Keep workload checks for the other transitions and status only.
+if ($action -ne 'shutdown') {
+    if ($action -ne 'status') { Start-Sleep -Seconds 2 }
+    $reason = Get-Blocker
+    if ($reason) { Write-Output "BUSY $reason"; exit 0 }
+    if ($action -eq 'status') { Write-Output "READY $env:COMPUTERNAME"; exit 0 }
+}
 if ($action -in 'shutdown','restart') {
     $flag = if ($action -eq 'restart') { '/r' } else { '/s' }
+    # A positive timeout implies /f. Keep /t 0 and never force-close apps.
     & "$env:SystemRoot\System32\shutdown.exe" $flag /t 0
     if ($LASTEXITCODE -ne 0) { throw 'Shutdown refused' }
-    Write-Output 'ACCEPTED'
+    [Console]::WriteLine('ACCEPTED')
+    [Console]::Out.Flush()
     exit 0
 }
 Add-Type @'
