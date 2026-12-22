@@ -63,6 +63,7 @@ struct HUDSheet: View {
     @StateObject private var model: HUDModel
     @Environment(\.dismiss) private var dismiss
     @State private var tab = 0
+    @AppStorage(HUDStartup.key) private var autoEnableHUD = true
     init(profile:Settings?) { _model = StateObject(wrappedValue:HUDModel(profile)) }
 
     private var status: String {
@@ -204,6 +205,9 @@ struct HUDSheet: View {
                 .disabled(model.saving || model.syncing)
             }
             stats
+            Toggle("每次连接串流时自动开启全局浮层",isOn:$autoEnableHUD)
+                .toggleStyle(.checkbox)
+                .help("立即保存在这台 Mac。手动暂停后，本次串流不会自动重开浮层。")
             HStack(spacing:16) {
                 Toggle("全局浮层",isOn:$model.draft.enabled)
                     .toggleStyle(.switch).disabled(!model.loaded || model.saving)

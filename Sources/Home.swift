@@ -121,6 +121,9 @@ struct Home: View {
             if !c.rendererWarning.isEmpty {
                 Text(c.rendererWarning).font(.callout).foregroundStyle(.orange).padding(.horizontal)
             }
+            if !c.hudWarning.isEmpty {
+                Text(c.hudWarning).font(.callout).foregroundStyle(.orange).padding(.horizontal)
+            }
             if !c.note.isEmpty { Text(c.note).textSelection(.enabled).lineLimit(5).padding(12).foregroundStyle(c.phase == .failed ? Color.orange : Color.primary) }
             Divider()
             buttons

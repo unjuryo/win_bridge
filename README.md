@@ -1,4 +1,4 @@
-# WinBridge · wingames 1.3.0
+# WinBridge · wingames 1.3.1
 
 在 Mac 上连接 Windows 游戏主机。wingames 使用独立安装的官方 Moonlight 客户端和 Windows 上的 Sunshine 服务，提供网络唤醒、串流设置、显示刷新率管理、性能浮层和可选的远程电源控制。
 
@@ -55,6 +55,8 @@ wingames 保留桌面分辨率和缩放，按需临时调整 Mac 主屏及 Windo
 ## 在 Mac 配置性能监控
 
 按 [FrameHUD 部署说明](windows/FrameHUD/README.md) 在 Windows 登录账户安装完整目录，包括 `control.py` 和 `modes.py`。专用电源账户只允许电源命令，不能控制浮层或切换刷新率。
+
+「每次连接串流时自动开启全局浮层」默认开启，可在 Mac 的「性能监控」中关闭，选择立即保存。桌面和 Steam 视频连接成功后，wingames 通过独立 SSH 检查一次浮层状态，沿用 Windows 保存的指标和布局。手动暂停后，本次串流不会自动重开。
 
 1. 在主窗口或菜单栏点「性能监控…」，也可以在 wingames 前台按 ⌘F。开启「全局浮层」，从 15 项指标中勾选需要的项目。
 2. 在「布局与采样」选择分组、纵向或紧凑布局，调整字号、位置、颜色和统计窗口。点「应用到 Windows」，无需重连 Moonlight。关闭面板保留已应用的设置。

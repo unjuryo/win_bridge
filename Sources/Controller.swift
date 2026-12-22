@@ -27,6 +27,8 @@ import UserNotifications
     private var restoring:Task<Void,Never>?
     private var client: Process?
     private var job: Task<Void,Never>?
+    private var hudStartup: Task<Void,Never>?
+    @Published private(set) var hudWarning = ""
     private var panel: NSWindow!
     private var item: NSStatusItem!
     private var hotKey: EventHotKeyRef?
@@ -391,6 +393,7 @@ import UserNotifications
                 self.remember(session,log,s,rates)
                 guard self.client === process else { return }
                 self.restoreRenderer()
+                self.cancelHUDStartup()
                 self.client = nil
                 self.syncKeys()
                 self.endRefresh()
@@ -470,14 +473,38 @@ import UserNotifications
                         status += "\n原生 Metal 未生效，请查看诊断。"
                     }
                     if status != lastStatus {
+                        let firstStream = phase == .launching
                         phase = .streaming
                         note = status
                         lastStatus = status
                         remember(session,log,s,rates)
+                        if firstStream { startHUDIfNeeded(s, player:p) }
                     }
                 }
             }
             try? await Task.sleep(for:.milliseconds(350))
+        }
+    }
+
+    private func cancelHUDStartup() {
+        hudStartup?.cancel()
+        hudStartup = nil
+        hudWarning = ""
+    }
+
+    private func startHUDIfNeeded(_ profile:Settings, player:Process) {
+        cancelHUDStartup()
+        guard HUDStartup.enabled(), !profile.user.isEmpty,
+              profile.sshHost?.isEmpty == false, profile.keyName?.isEmpty == false else { return }
+        hudStartup = Task { [weak self] in
+            do {
+                try await HUDStartup.ensureEnabled(shouldStart: {
+                    self?.client === player && player.isRunning && self?.phase == .streaming && HUDStartup.enabled()
+                }, request: { try await HUDRemote.request(profile,set:$0) })
+            } catch {
+                guard !Task.isCancelled, self?.client === player, player.isRunning else { return }
+                self?.hudWarning = "未能确认全局浮层已开启。请在「性能监控」检查 Windows 连接。"
+            }
         }
     }
 
@@ -489,6 +516,7 @@ import UserNotifications
     }
     func stopClient() {
         job?.cancel()
+        cancelHUDStartup()
         restoreRenderer()
         endRefresh()
         let old = client

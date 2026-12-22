@@ -1,6 +1,46 @@
 import Foundation
 @main struct Suite {
+    @MainActor static func checkHUDStartup() async throws {
+        let prefs = UserDefaults(suiteName:"local.wingames.test.\(UUID().uuidString)")!
+        precondition(HUDStartup.enabled(in:prefs))
+        prefs.register(defaults:[HUDStartup.key:false])
+        precondition(!HUDStartup.enabled(in:prefs))
+        var config = HUDConfig()
+        config.metrics = ["avg","low","gpu","gpuTemp","cpu"]
+        config.size = 26
+        config.layout = "紧凑"
+        config.accent = "白色"
+        // No frame data yet. Enabled is sufficient to avoid duplicate launches.
+        let waiting = HUDStatus(enabled:true,active:false,config:config,avg:nil,low:nil,values:[:])
+        let stopped = HUDStatus(enabled:false,active:false,config:config,avg:nil,low:nil,values:[:])
+        var calls:[HUDOptions?] = []
+        try await HUDStartup.ensureEnabled(shouldStart:{false}) { _ in fatalError("disabled") }
+        try await HUDStartup.ensureEnabled(shouldStart:{true}) { value in
+            calls.append(value)
+            return value == nil ? stopped : waiting
+        }
+        precondition(calls == [nil,waiting.options])
+        calls.removeAll()
+        try await HUDStartup.ensureEnabled(shouldStart:{true}) { value in
+            calls.append(value)
+            return waiting
+        }
+        precondition(calls == [nil])
+        var connected = true
+        try await HUDStartup.ensureEnabled(shouldStart:{connected}) { value in
+            precondition(value == nil)
+            connected = false
+            return stopped
+        }
+        do {
+            try await HUDStartup.ensureEnabled(shouldStart:{true}) { _ in stopped }
+            fatalError("unconfirmed enable")
+        } catch is Failure {}
+        print("HUD startup, opt-out, layout retention and disconnect checks passed")
+    }
+
     static func main() async throws {
+        try await checkHUDStartup()
         precondition(Power.hostActions.map { $0.command } == ["shutdown", "restart"])
         for power in Power.hostActions {
             try power.checkReply("ACCEPTED\r\n")

@@ -43,6 +43,29 @@ struct HUDStatus: Decodable {
     }
     var options: HUDOptions { HUDOptions(enabled:enabled,config:config) }
 }
+
+enum HUDStartup {
+    static let key = "autoEnableHUD"
+    static func enabled(in defaults:UserDefaults = .standard) -> Bool {
+        defaults.object(forKey:key) as? Bool ?? true
+    }
+
+    // A session can be enabled before its first samples arrive. Never replace
+    // a custom layout with the Mac defaults, even if the host has no readings.
+    @MainActor static func ensureEnabled(
+        shouldStart: () -> Bool,
+        request: (HUDOptions?) async throws -> HUDStatus
+    ) async throws {
+        guard !Task.isCancelled, shouldStart() else { return }
+        let current = try await request(nil)
+        guard !current.enabled, !Task.isCancelled, shouldStart() else { return }
+        var wanted = current.options
+        wanted.enabled = true
+        let confirmed = try await request(wanted)
+        guard confirmed.options == wanted else { throw Failure("Windows 未确认开启原有浮层。") }
+    }
+}
+
 enum HUDRemote {
     private struct Response: Decodable { let ok: Bool; let error: String? }
     static func command(_ set: HUDOptions?) throws -> String {
