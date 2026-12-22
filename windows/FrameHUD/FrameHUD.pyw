@@ -248,15 +248,11 @@ class App:
                 self.previous=pid
                 self.next_draw=0
                 s.reset()
-            if pid!=s.pid and now-self.candidate_since>.28:
-                if pid:
-                    s.start(pid)
-                elif s.pid:
-                    s.stop()
+            if now-self.candidate_since>.28 and s.ensure(pid,now):
                 self.next_draw=0
             if now>=self.next_draw:
                 self.next_draw=now+self.cfg['refresh']/1000
-                r=s.read(self.cfg['window']) if pid and pid==s.pid and not s.error else None
+                r=s.read(self.cfg['window']) if pid==s.pid and s.proc and not s.error else None
                 self.values=self.telemetry.read().copy()
                 self.values.update(avg=r.avg if r else None,low=r.low if r else None,
                                    frameTime=1000/r.avg if r and r.avg else None)

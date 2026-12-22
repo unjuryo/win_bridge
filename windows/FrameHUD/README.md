@@ -25,6 +25,24 @@ Mac 面板每 3 秒同步一次。Windows 浮层默认每 250 毫秒更新，滚
 - AVG 用有效帧间隔数除以总时长。1% Low 取最慢 1% 帧间隔的平均值再求倒数，间隔数量向上取整，满 100 个间隔后显示。统计窗口未满时只用已有样本。
 - 主机提交速率可能包含帧生成。查看 Mac 端串流帧率和解码情况，请在 Moonlight 中按 Control + Option + Shift + S。
 
+## 帧率采集自动恢复
+
+浮层每约 125 毫秒检查一次前台应用的 PresentMon 进程和采集线程。前台应用不变时，采集器意外结束（含退出码 0）、启动失败或采集线程退出，浮层会清空旧样本，关闭本次采集专属的 ETW 会话并自动重试。首次等待 0.5 秒，连续失败时逐次翻倍，最长等待 30 秒。切换前台应用会重新选择目标，暂停浮层会取消重试。
+
+恢复后先显示 AVG。1% Low 需要在所选统计窗口内重新积累至少 100 个有效帧间隔。桌面、静态菜单或不产生 Present 事件的应用可能持续显示横线。单纯缺少帧事件不会触发重启。
+
+Windows 诊断日志位于 `%LOCALAPPDATA%\WinBridge\FrameHUD\collector.jsonl`。每行一条 JSON 记录，文件达到 512 KiB 后轮换，保留一份 `collector.jsonl.1`。普通运行不写逐帧数据。
+
+- `failure` 记录时间、目标与采集 PID、会话名、失败环节、运行时长、退出码、错误信息、标准错误末尾最多 2048 个字符及重试等待时间。若发现故障时进程仍存活，`exit_code` 为空，`final_exit_code` 是清理后的结果。
+- `recovered` 表示同一目标的新采集器已同时算出 AVG 和 1% Low，记录新 PID、样本数与读数。
+- `cleanup_error` 表示清理采集进程或会话时遇到错误。
+
+在 Windows PowerShell 查看最近的事件可运行下列命令。
+
+```powershell
+Get-Content "$env:LOCALAPPDATA\WinBridge\FrameHUD\collector.jsonl" -Encoding UTF8 -Tail 20 | ForEach-Object { $_ | ConvertFrom-Json }
+```
+
 ## 刷新率与串流
 
 在 wingames 主窗口选择分辨率和帧率。「无上限（480 FPS）」向 Moonlight 请求 480 FPS，Windows 桌面和 Mac 主屏分别取各自的最高档。「自动匹配刷新率」选择最高共同档，向 Moonlight 请求对应的帧率。固定档如 240、400 FPS 只请求所选帧率，不调整显示器。
